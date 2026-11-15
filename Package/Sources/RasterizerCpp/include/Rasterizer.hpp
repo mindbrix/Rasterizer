@@ -1744,7 +1744,7 @@ struct Rasterizer {
             float ax, bx, ay, by, dot, adot, bdot, cosine;
             ax = x2 - x1, bx = x1 - x0, ay = y2 - y1, by = y1 - y0;
             dot = ax * bx + ay * by, adot = ax * ax + ay * ay, bdot = bx * bx + by * by,
-            cosine = dot / sqrt(adot * bdot + 1e-12f);
+            cosine = dot / sqrtf(adot * bdot + 1e-12f);
             if (cosine > 0.7071f)
                 writeInstance(x0, y0, x1, y1, x2, y2);
             else {

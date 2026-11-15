@@ -735,8 +735,10 @@ inline float4 instanceColor(InstancesVertex vert, texture2d<float> accumulation,
             alpha = cap0 * (1.0 - sd0) + cap1 * (1.0 - sd1) + (sd0 + sd1 - 1.0) * outline;
             // Past an end's normal that draws the end's cap or its half of a join in place of the curve's stroke. Where the curve
             // bends more tightly than the stroke is wide, though, the stroke of the rest of the curve reaches past the normal on
-            // the inside of the bend. It is told from the stroke round the end itself by the nearest point not being that end
-            alpha = max(alpha, outline * saturate(min(distance(near, p0), distance(near, p2))));
+            // the inside of the bend. It is told from the stroke round the end itself by the nearest point not being that end:
+            // the squares of its distances from the ends are 0 at an end & 1 a pixel away, which is all the switch needs
+            float2 n0 = near - p0, n2 = near - p2;
+            alpha = max(alpha, outline * saturate(min(dot(n0, n0), dot(n2, n2))));
         }
         alpha *= select(1.0, -vert.cover, vert.cover < 0.0);
     } else
