@@ -102,7 +102,8 @@ struct Params {
 
 // https://www.shadertoy.com/view/4dsfRS
 
-float sqBezier(float2 p0, float2 p1, float2 p2) {
+// The point of the quadratic nearest the origin
+float2 nearBezier(float2 p0, float2 p1, float2 p2) {
     // Calculate roots.
     float2 vb = p1 - p0, va, vc = { p0.y - p2.y, p2.x - p0.x }, rp1;
     float t = dot(vc, vb) / dot(vc, vc);
@@ -121,8 +122,7 @@ float sqBezier(float2 p0, float2 p1, float2 p2) {
         float2 x = 0.5 * (float2(z, -z) - q);
         float2 uv = sign(x) * pow(abs(x), third);
         float t = saturate(uv.x + uv.y - a);
-        float2 pt = fma(fma(va, t, vb), t, p0);
-        return dot(pt, pt);
+        return fma(fma(va, t, vb), t, p0);
     }
     float r = sqrt(-p * third);
     float v = acos(-0.5 * q / (r * r * r)) * third;
@@ -130,7 +130,7 @@ float sqBezier(float2 p0, float2 p1, float2 p2) {
     float2 ts = saturate(float2(m + m, -n - m) * r - a);
     float2 pt0 = fma(fma(va, ts.x, vb), ts.x, p0);
     float2 pt1 = fma(fma(va, ts.y, vb), ts.y, p0);
-    return min(dot(pt0, pt0), dot(pt1, pt1));
+    return dot(pt0, pt0) < dot(pt1, pt1) ? pt0 : pt1;
 }
 
 float dwinding(float x0, float y0, float x1, float y1, float w0, float w1) {
@@ -597,31 +597,37 @@ vertex InstancesVertex instances_vertex_main(
         
         no = float2(cx, cy) * rc;
         float2 prev, next, tangent;
+        // The quad is dw + ow to either side of the chord, which holds the piece. Its half of a mitre reaches further than that
+        // when the chord leans towards the join's other piece, so an end of the quad at a mitre is as wide as the mitre's tip is
+        // far from the chord, which is dw * |no . tangent| / (1 + prev . next) for the tangents prev & next at the join
+        float w0 = dw + ow, w1 = w0;
         
         next = normalize({ (isCurve ? x1 : x2) - x0, (isCurve ? y1 : y2) - y0 });
         prev = rsqrt(pdot) * float2(px0, py0);
         pcap = pcap || pdot < 1e-6 || dot(prev, next) < caplimit;
         tangent = pcap ? no : prev + next;
         m0 = float2(-tangent.y, tangent.x) / abs(dot(no, tangent));
+        if (!pcap && !roundJoin)
+            w0 = max(w0, dw * abs(dot(no, tangent)) / (1.0 + dot(prev, next)));
         
         prev = normalize({ x2 - (isCurve ? x1 : x0), y2 - (isCurve ? y1 : y0) });
         next = rsqrt(ndot) * float2(nx1, ny1);
         ncap = ncap || ndot < 1e-6 || dot(prev, next) < caplimit;
         tangent = ncap ? no : prev + next;
         m1 = float2(-tangent.y, tangent.x) / abs(dot(no, tangent));
+        if (!ncap && !roundJoin)
+            w1 = max(w1, dw * abs(dot(no, tangent)) / (1.0 + dot(prev, next)));
         
         float lcap = (isCurve ? 0.41 * dw : 0.0) + (squareCap || roundCap ? dw : 0.5);
-        
-        float2 miter0 = (dw + ow) * m0;
-        float2 miter1 = (dw + ow) * m1;
         
         float lp, cx0, cy0, ln, cx1, cy1, t, dt, rt;
         lp = select(0.0, lcap, pcap) + err, cx0 = x0 - no.x * lp, cy0 = y0 - no.y * lp;
         ln = select(0.0, lcap, ncap) + err, cx1 = x2 + no.x * ln, cy1 = y2 + no.y * ln;
-        t = ((cx1 - cx0) * miter1.y - (cy1 - cy0) * miter1.x) / (miter0.x * miter1.y - miter0.y * miter1.x);
-        rt = sign * t, dt = sign * (rt < 0.0 ? 1.0 : min(1.0, rt));
-        dx = isTop ? fma(miter1.x, dt, cx1) : fma(miter0.x, dt, cx0);
-        dy = isTop ? fma(miter1.y, dt, cy1) : fma(miter0.y, dt, cy0);
+        // m0 & m1 reach 1 from the chord, so t is how far from the chord the quad's ends cross, which is as far as either goes
+        t = ((cx1 - cx0) * m1.y - (cy1 - cy0) * m1.x) / (m0.x * m1.y - m0.y * m1.x);
+        rt = sign * t, dt = isTop ? w1 : w0, dt = sign * (rt < 0.0 ? dt : min(dt, rt));
+        dx = isTop ? fma(m1.x, dt, cx1) : fma(m0.x, dt, cx0);
+        dy = isTop ? fma(m1.y, dt, cy1) : fma(m0.y, dt, cy0);
         
         if (!isCurve) {
             vert.u = (dx - x0) * -no.y + (dy - y0) * no.x;
@@ -710,7 +716,8 @@ inline float4 instanceColor(InstancesVertex vert, texture2d<float> accumulation,
             float2 e0 = float2(d, -c) * rdet, e1 = float2(-b, a) * rdet, p2 = -(e0 * vert.u + e1 * vert.v), p0 = p2 + e0, p1 = p2 + e1;
             x0 = p0.x, y0 = p0.y, x1 = p1.x, y1 = p1.y, x2 = p2.x, y2 = p2.y;
             
-            sqdist = sqBezier(float2(x0, y0), float2(x1, y1), float2(x2, y2));
+            float2 near = nearBezier(p0, p1, p2);
+            sqdist = dot(near, near);
             float outline = saturate(dw - sqrt(sqdist));
             
             cap = squareCap ? dw : 0.5;
@@ -726,6 +733,10 @@ inline float4 instanceColor(InstancesVertex vert, texture2d<float> accumulation,
             sd1 = f1 ? saturate(d1) : 1.0;
             
             alpha = cap0 * (1.0 - sd0) + cap1 * (1.0 - sd1) + (sd0 + sd1 - 1.0) * outline;
+            // Past an end's normal that draws the end's cap or its half of a join in place of the curve's stroke. Where the curve
+            // bends more tightly than the stroke is wide, though, the stroke of the rest of the curve reaches past the normal on
+            // the inside of the bend. It is told from the stroke round the end itself by the nearest point not being that end
+            alpha = max(alpha, outline * saturate(min(distance(near, p0), distance(near, p2))));
         }
         alpha *= select(1.0, -vert.cover, vert.cover < 0.0);
     } else

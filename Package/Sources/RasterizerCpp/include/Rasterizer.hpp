@@ -1741,25 +1741,77 @@ struct Rasterizer {
             writeInstance(x0, y0, FLT_MAX, 0.f, x1, y1);
         }
         void Quadratic(float x0, float y0, float x1, float y1, float x2, float y2) {
-            float ax, bx, ay, by, cx, cy, dot, adot, bdot, cdot, cosine, t0, t1, dt;
+            float ax, bx, ay, by, dot, adot, bdot, cosine;
             ax = x2 - x1, bx = x1 - x0, ay = y2 - y1, by = y1 - y0;
             dot = ax * bx + ay * by, adot = ax * ax + ay * ay, bdot = bx * bx + by * by,
             cosine = dot / sqrt(adot * bdot + 1e-12f);
-            if (cosine > 0.7071f) {
-                const float tan30 = 0.577350269189626f;
-                cx = x2 - x0, cy = y2 - y0, cdot = cx * cx + cy * cy;
-                t0 = (cx * bx + cy * by) / cdot - 0.5f;
-                t1 = (-cy * bx + cx * by) / cdot;
-                dt = copysign(1.f, t0), t0 = fabsf(t0), t1 = fabsf(t1);
-                dt *= fminf(t0, t1 / tan30) - t0;
-                writeInstance(x0, y0, x1 + dt * cx, y1 + dt * cy, x2, y2);
-            } else {
+            if (cosine > 0.7071f)
+                writeInstance(x0, y0, x1, y1, x2, y2);
+            else {
                 float a, b, t, s, tx0, tx1, x, ty0, ty1, y;
                 a = sqrtf(adot), b = sqrtf(bdot), t = b / (a + b), s = 1.0f - t;
                 tx0 = s * x0 + t * x1, tx1 = s * x1 + t * x2, x = s * tx0 + t * tx1;
                 ty0 = s * y0 + t * y1, ty1 = s * y1 + t * y2, y = s * ty0 + t * ty1;
                 writeInstance(x0, y0, tx0, ty0, x, y);
                 writeInstance(x, y, tx1, ty1, x2, y2);
+            }
+        }
+        // A join or a cap takes its direction from the quadratics next to it, so a stroked cubic's quadratics keep its tangents where
+        // it starts & ends. GeometryWriter::Cubic()'s don't: they pass through the cubic at their ends & middles, which leaves their
+        // tangents at its ends off by half its third difference, P3 - P0 - 3 * (P2 - P1), over the cube of their number, so a join
+        // changed with the scale.
+        // Where 1 quadratic is enough, its control point is where the cubic's end tangents meet. That is so if they meet ahead of
+        // both ends, & the quadratic stays within half of kCubicPrecision of the cubic, as GeometryWriter::Cubic()'s do: the one
+        // through the cubic's middle strays by at most sqrt(3) / 36 of the third difference, & moving its control point moves it
+        // by at most half as far.
+        // Otherwise the cubic is cut into equal parts, each written as a pair of quadratics. A part's own control points are 1 / 3
+        // of the way along its end tangents, & the pair's are 1 / 4 of the way, which is (P0 + 3 * P1) / 4 & (3 * P2 + P3) / 4 of
+        // the part's points. The pair meet at the middle of their control points, which is the part's own middle, so they join
+        // smoothly. A pair strays by at most 1 / 54 of its part's third difference, so there are the cube root of the cubic's,
+        // over 54 times the distance allowed, parts
+        void Cubic(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3) {
+            const float allowed = 0.5f * kCubicPrecision, sqrt3over36 = 0.0481125224f, tiny = 1e-6f;
+            float cx, bx, ax, cy, by, ay, adot, a, room, ux, uy, vx, vy, wx, wy, den, s, t, qx, qy, dx, dy, ex, ey, px, py, nx, ny, jx, jy, m, h, i;
+            cx = 3.f * (x1 - x0), bx = 3.f * (x2 - x1), ax = x3 - x0 - bx, bx -= cx;
+            cy = 3.f * (y1 - y0), by = 3.f * (y2 - y1), ay = y3 - y0 - by, by -= cy;
+            adot = ax * ax + ay * ay;
+            if (adot + bx * bx + by * by < 1.f)     // Less than a pixel from a line, as in GeometryWriter::Cubic()
+                return writeSegment(x0, y0, x3, y3);
+            a = sqrtf(adot), room = allowed - sqrt3over36 * a;
+            if (room > 0.f) {
+                // The end tangents are along the first & last legs, or to the next control point if a leg has no length
+                ux = x1 - x0, uy = y1 - y0, vx = x3 - x2, vy = y3 - y2, wx = x3 - x0, wy = y3 - y0;
+                if (ux * ux + uy * uy < tiny)
+                    ux = x2 - x0, uy = y2 - y0;
+                if (vx * vx + vy * vy < tiny)
+                    vx = x3 - x1, vy = y3 - y1;
+                den = ux * vy - uy * vx;
+                if (den != 0.f) {
+                    // They meet s of the way along the first from the start, & t of the way back along the last from the end
+                    s = (wx * vy - wy * vx) / den, t = (ux * wy - uy * wx) / den;
+                    qx = x0 + s * ux, dx = qx - 0.25f * (3.f * (x1 + x2) - x0 - x3);
+                    qy = y0 + s * uy, dy = qy - 0.25f * (3.f * (y1 + y2) - y0 - y3);
+                    if (s > 0.f && t > 0.f && dx * dx + dy * dy <= 4.f * room * room)
+                        return Quadratic(x0, y0, qx, qy, x3, y3);
+                }
+            }
+            m = fmaxf(1.f, ceilf(cbrtf(a / (54.f * allowed)))), h = 1.f / m;
+            // Each part's start, & 1 / 4 of the way along its tangent there, which is the cubic's derivative over 4 * m
+            px = x0, py = y0, dx = 0.25f * h * cx, dy = 0.25f * h * cy;
+            for (i = 1.f; i <= m; i++, px = nx, py = ny, dx = ex, dy = ey) {
+                t = i * h;
+                nx = i == m ? x3 : ((ax * t + bx) * t + cx) * t + x0, ex = 0.25f * h * ((3.f * ax * t + 2.f * bx) * t + cx);
+                ny = i == m ? y3 : ((ay * t + by) * t + cy) * t + y0, ey = 0.25f * h * ((3.f * ay * t + 2.f * by) * t + cy);
+                jx = 0.5f * (px + dx + nx - ex), jy = 0.5f * (py + dy + ny - ey);
+                // Where the cubic's control point is on its end, the pair's is too, & that half leaves along its chord
+                if (dx * dx + dy * dy < tiny)
+                    writeSegment(px, py, jx, jy);
+                else
+                    Quadratic(px, py, px + dx, py + dy, jx, jy);
+                if (ex * ex + ey * ey < tiny)
+                    writeSegment(jx, jy, nx, ny);
+                else
+                    Quadratic(jx, jy, nx - ex, ny - ey, nx, ny);
             }
         }
         void EndSubpath(float x0, float y0, float x1, float y1, bool closed) {
