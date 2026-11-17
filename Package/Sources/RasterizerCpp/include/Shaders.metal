@@ -521,7 +521,7 @@ struct InstancesVertex
     float4 position [[position]];
     float2 clip;
     float3 tex;
-    float u, v, w;
+    float u, v, w, e;
     float cover [[flat]];
     uint32_t iz;
     uint image [[flat]];
@@ -585,7 +585,14 @@ vertex InstancesVertex instances_vertex_main(
         isCurve = params->useCurves && x1 != FLT_MAX && area > 1e-3 * cdot;
         ow = isCurve ? 0.5 * area * rc : 0.0;
         
+        // Each end of the piece has an edge that clips it, o + n . (p - end) for a point p: an end's cap, a round join's start,
+        // or the edge of a bevel, which is what a join that turns past kMiterLimit gets. A bevel's edge is square to the mitre,
+        // which lies along the difference of the join's tangents, & its distance from the join by the length of that difference
+        // is the stroke's half width by the sine of the turn, which is the tangents' cross product. Each piece of a bevel ends
+        // square, half the bevel's length past the join. A hairline's joins are too small to show, so past a right angle it is capped
         float caplimit = dw == 1.0 ? 0.0 : kMiterLimit;
+        float lcurve = isCurve ? 0.41 * dw : 0.0, lcap = lcurve + (squareCap || roundCap ? dw : 0.5);
+        float offset = roundCap && !isCurve ? 0.0 : squareCap ? dw : 0.5;
         
         float px0, py0, pdot, nx1, ny1, ndot;
         px0 = x0 - (pcurve ? p.x1 : p.x0);
@@ -604,7 +611,12 @@ vertex InstancesVertex instances_vertex_main(
         
         next = normalize({ (isCurve ? x1 : x2) - x0, (isCurve ? y1 : y2) - y0 });
         prev = rsqrt(pdot) * float2(px0, py0);
-        pcap = pcap || pdot < 1e-6 || dot(prev, next) < caplimit;
+        const bool pover = dot(prev, next) < caplimit, pend = pcap || pdot < 1e-6 || (pover && dw == 1.0);
+        const float s0 = 0.5 * (dw - 0.5) * abs(prev.x * next.y - prev.y * next.x);
+        const float2 n0 = pend || roundJoin ? next : 0.5 * (next - prev);
+        const float o0 = pend ? offset : roundJoin ? 0.0 : pover ? 0.5 + s0 : FLT_MAX;
+        const float l0 = pend ? lcap : !pover ? 0.0 : lcurve + (roundJoin ? dw : s0 + 1.0);
+        pcap = pend || pover;
         tangent = pcap ? no : prev + next;
         m0 = float2(-tangent.y, tangent.x) / abs(dot(no, tangent));
         if (!pcap && !roundJoin)
@@ -612,45 +624,46 @@ vertex InstancesVertex instances_vertex_main(
         
         prev = normalize({ x2 - (isCurve ? x1 : x0), y2 - (isCurve ? y1 : y0) });
         next = rsqrt(ndot) * float2(nx1, ny1);
-        ncap = ncap || ndot < 1e-6 || dot(prev, next) < caplimit;
+        const bool nover = dot(prev, next) < caplimit, nend = ncap || ndot < 1e-6 || (nover && dw == 1.0);
+        const float s1 = 0.5 * (dw - 0.5) * abs(prev.x * next.y - prev.y * next.x);
+        const float2 n1 = nend || roundJoin ? -prev : 0.5 * (next - prev);
+        const float o1 = nend ? offset : roundJoin ? 0.0 : nover ? 0.5 + s1 : FLT_MAX;
+        const float l1 = nend ? lcap : !nover ? 0.0 : lcurve + (roundJoin ? dw : s1 + 1.0);
+        ncap = nend || nover;
         tangent = ncap ? no : prev + next;
         m1 = float2(-tangent.y, tangent.x) / abs(dot(no, tangent));
         if (!ncap && !roundJoin)
             w1 = max(w1, dw * abs(dot(no, tangent)) / (1.0 + dot(prev, next)));
         
-        float lcap = (isCurve ? 0.41 * dw : 0.0) + (squareCap || roundCap ? dw : 0.5);
         
         float lp, cx0, cy0, ln, cx1, cy1, t, dt, rt;
-        lp = select(0.0, lcap, pcap) + err, cx0 = x0 - no.x * lp, cy0 = y0 - no.y * lp;
-        ln = select(0.0, lcap, ncap) + err, cx1 = x2 + no.x * ln, cy1 = y2 + no.y * ln;
+        lp = l0 + err, cx0 = x0 - no.x * lp, cy0 = y0 - no.y * lp;
+        ln = l1 + err, cx1 = x2 + no.x * ln, cy1 = y2 + no.y * ln;
         // m0 & m1 reach 1 from the chord, so t is how far from the chord the quad's ends cross, which is as far as either goes
         t = ((cx1 - cx0) * m1.y - (cy1 - cy0) * m1.x) / (m0.x * m1.y - m0.y * m1.x);
         rt = sign * t, dt = isTop ? w1 : w0, dt = sign * (rt < 0.0 ? dt : min(dt, rt));
         dx = isTop ? fma(m1.x, dt, cx1) : fma(m0.x, dt, cx0);
         dy = isTop ? fma(m1.y, dt, cy1) : fma(m0.y, dt, cy0);
         
+        float e0 = o0 + (dx - x0) * n0.x + (dy - y0) * n0.y, e1 = o1 + (dx - x2) * n1.x + (dy - y2) * n1.y;
         if (!isCurve) {
             vert.u = (dx - x0) * -no.y + (dy - y0) * no.x;
-            float offset = roundCap ? 0.0 : squareCap ? dw : 0.5;
-            float d0 = (dx - x0) * no.x + (dy - y0) * no.y;
-            float d1 = (dx - x2) * -no.x + (dy - y2) * -no.y;
-            vert.v = pcap ? offset + d0 : roundJoin ? d0 : FLT_MAX;
-            vert.w = ncap ? offset + d1 : roundJoin ? d1 : FLT_MAX;
+            vert.v = e0, vert.w = e1, vert.e = 0.0;
             
-            flags = flags | ((pcap && roundCap) || (!pcap && roundJoin)) * Instance::kF0;
-            flags = flags | ((ncap && roundCap) || (!ncap && roundJoin)) * Instance::kF1;
+            flags = flags | ((pend && roundCap) || (!pend && roundJoin)) * Instance::kF0;
+            flags = flags | ((nend && roundCap) || (!nend && roundJoin)) * Instance::kF1;
         } else
         {
             // The vertex's barycentric coordinates in the control triangle, from which the fragment recovers the control points
             float ex = dx - x2, ey = dy - y2, rdet = 1.0 / (cx * ay - ax * cy);
             vert.u = (ey * ax - ex * ay) * rdet, vert.v = (ey * cx - ex * cy) * rdet;
+            vert.w = e0, vert.e = e1;
             
             flags = flags | Instance::kIsCurve;
-            flags = flags | (pcap ? !roundCap : !roundJoin) * Instance::kF0;
-            flags = flags | (ncap ? !roundCap : !roundJoin) * Instance::kF1;
+            flags = flags | (pend ? !roundCap : !roundJoin) * Instance::kF0;
+            flags = flags | (nend ? !roundCap : !roundJoin) * Instance::kF1;
         }
         vert.cover = w != 0 && w < 1.0 ? -w : dw;     // A thin stroke's dw is 1, so its cover is its alpha, negated
-        flags = flags | pcap * Instance::kPCap | ncap * Instance::kNCap;
     } else {
         const device Cell& cell = inst.quad.cell;
         dx = isRight ? cell.ux : cell.lx;
@@ -697,8 +710,6 @@ inline float4 instanceColor(InstancesVertex vert, texture2d<float> accumulation,
     float alpha = 1.0;
     if (vert.iz & Instance::kOutlines) {
         bool isCurve = vert.iz & Instance::kIsCurve;
-        bool squareCap = vert.iz & Instance::kSquareCap;
-        bool pcap = vert.iz & Instance::kPCap, ncap = vert.iz & Instance::kNCap;
         bool f0 = vert.iz & Instance::kF0, f1 = vert.iz & Instance::kF1;
         const float dw = max(1.0, vert.cover);
         
@@ -709,7 +720,7 @@ inline float4 instanceColor(InstancesVertex vert, texture2d<float> accumulation,
             alpha = vert.v < vert.w ? (f0 ? lozenge : rect) : (f1 ? lozenge : rect);
         } else
         {
-            float x0, y0, x1, y1, x2, y2, d0, dm0, d1, dm1, sqdist, sd0, sd1, cap, cap0, cap1;
+            float x0, y0, x1, y1, x2, y2, d0, dm0, d1, dm1, sqdist, sd0, sd1, cap0, cap1;
                 
             // Barycentrics are affine in screen space, so their derivatives invert to the control triangle's edges, p0 - p2 & p1 - p2
             float a = dfdx(vert.u), b = -dfdy(vert.u), c = dfdx(vert.v), d = -dfdy(vert.v), rdet = 1.0 / (a * d - b * c);
@@ -720,16 +731,16 @@ inline float4 instanceColor(InstancesVertex vert, texture2d<float> accumulation,
             sqdist = dot(near, near);
             float outline = saturate(dw - sqrt(sqdist));
             
-            cap = squareCap ? dw : 0.5;
+            // Past an end's normal the stroke is the strip along the end's tangent, clipped by the end's edge, w or e
             
             float bx = x0 - x1, by = y0 - y1, bdot = bx * bx + by * by, rb = rsqrt(bdot);
             d0 = (x0 * bx + y0 * by) * rb, dm0 = (x0 * -by + y0 * bx) * rb;
-            cap0 = (pcap ? saturate(cap + d0) : 1.0) * saturate(dw - abs(dm0));
+            cap0 = saturate(vert.w) * saturate(dw - abs(dm0));
             sd0 = f0 ? saturate(d0) : 1.0;
             
             float ax = x2 - x1, ay = y2 - y1, adot = ax * ax + ay * ay, ra = rsqrt(adot);
             d1 = (x2 * ax + y2 * ay) * ra, dm1 = (x2 * -ay + y2 * ax) * ra;
-            cap1 = (ncap ? saturate(cap + d1) : 1.0) * saturate(dw - abs(dm1));
+            cap1 = saturate(vert.e) * saturate(dw - abs(dm1));
             sd1 = f1 ? saturate(d1) : 1.0;
             
             alpha = cap0 * (1.0 - sd0) + cap1 * (1.0 - sd1) + (sd0 + sd1 - 1.0) * outline;
