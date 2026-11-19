@@ -58,7 +58,7 @@ typedef NS_ENUM(NSUInteger, RACapStyle) {
 };
 
 typedef NS_ENUM(NSUInteger, RAJoinStyle) {
-    kJoinMiter = 0, kJoinRound
+    kJoinMiter = 0, kJoinRound, kJoinBevel
 };
 
 // As CGBlendMode's separable & non-separable modes. Without framebuffer fetch, e.g. in the iOS Simulator, all draw as Normal

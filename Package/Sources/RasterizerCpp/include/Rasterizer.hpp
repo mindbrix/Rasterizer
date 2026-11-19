@@ -543,7 +543,7 @@ struct Rasterizer {
     struct Draw {
         // kHidden is set by callers to keep a draw's index without drawing it. validate() sets kInvisible for a hidden draw, or an invalid path or paint.
         // kClipEvenOdd fills the clip path even-odd, as kFillEvenOdd does the path, else it's non-zero
-        enum Flags { kFillEvenOdd = 1 << 1, kRoundCap = 1 << 2, kSquareCap = 1 << 3, kRoundJoin = 1 << 4, kClipEvenOdd = 1 << 5, kHidden = 1 << 6, kInvisible = 1 << 7 };
+        enum Flags { kBevelJoin = 1 << 0, kFillEvenOdd = 1 << 1, kRoundCap = 1 << 2, kSquareCap = 1 << 3, kRoundJoin = 1 << 4, kClipEvenOdd = 1 << 5, kHidden = 1 << 6, kInvisible = 1 << 7 };
 
         Draw() {}
         Draw(const Path& path, const Transform& ctm, const Paint& paint, float width, uint8_t flags, Bounds *clipBounds = nullptr, Path *clipPath = nullptr, uint8_t blendMode = kBlendNormal)
@@ -841,7 +841,7 @@ struct Rasterizer {
             kIsRadial = 1 << 22,
             kIsGradient = 1 << 23,
             kIsImage = 1 << 24,     kIsCurve = 1 << 24,
-            kMolecule = 1 << 25,    kPCap = 1 << 25,
+            kMolecule = 1 << 25,    kPCap = 1 << 25,    kBevelJoin = 1 << 25,
             kFastEdges = 1 << 26,   kNCap = 1 << 26,
             kEdge = 1 << 27,        kF0 = 1 << 27,
             kRoundCap = 1 << 28,    kF1 = 1 << 28,
@@ -1042,7 +1042,7 @@ struct Rasterizer {
                         Geometry *g = draw.path.ptr;
                         if (width) {
                             paths[iz].width = width;
-                            Blend *inst = new (blends.alloc(1)) Blend(iz | colorFlags | Instance::kOutlines | bool(draw.flags & Draw::kRoundCap) * Instance::kRoundCap | bool(draw.flags & Draw::kSquareCap) * Instance::kSquareCap | bool(draw.flags & Draw::kRoundJoin) * Instance::kRoundJoin);
+                            Blend *inst = new (blends.alloc(1)) Blend(iz | colorFlags | Instance::kOutlines | bool(draw.flags & Draw::kRoundCap) * Instance::kRoundCap | bool(draw.flags & Draw::kSquareCap) * Instance::kSquareCap | bool(draw.flags & Draw::kRoundJoin) * Instance::kRoundJoin | bool(draw.flags & Draw::kBevelJoin) * Instance::kBevelJoin);
                             
                             Bounds outlineClip = unclipped ? Bounds::huge() : clip.inset(-width, -width);
                             uint32_t i0 = uint32_t(outlines.idx), i1;

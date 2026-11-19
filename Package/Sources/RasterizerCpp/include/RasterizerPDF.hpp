@@ -2113,7 +2113,7 @@ struct RasterizerPDF {
         static constexpr size_t kMaxDepth = 32;
         // A path's draw mode is its fill rule, or none, & kStroke if it's stroked, as pdfium's. Line caps & joins are as the PDF's
         enum { kFillNone = 0, kFillEvenOdd = 1, kFillWinding = 2, kStroke = 4 };
-        enum { kRoundCap = 1, kSquareCap = 2, kRoundJoin = 1 };
+        enum { kRoundCap = 1, kSquareCap = 2, kRoundJoin = 1, kBevelJoin = 2 };
         // The objects of each content stream, as pdfium makes them, in order, each with its record in paths, texts, images,
         // shadings or forms, & its clip in clips, or -1 if it's unclipped
         enum Kind : uint8_t { kPathObject, kTextObject, kImageObject, kShadingObject, kFormObject, kNoObject };
@@ -3612,7 +3612,7 @@ struct RasterizerPDF {
             float width = object.width == 0.f ? -1.f : object.width;
             flags |= object.cap == Page::kRoundCap ? Ra::Draw::kRoundCap : 0;
             flags |= object.cap == Page::kSquareCap ? Ra::Draw::kSquareCap : 0;
-            flags |= object.join == Page::kRoundJoin ? Ra::Draw::kRoundJoin : 0;
+            flags |= object.join == Page::kRoundJoin ? Ra::Draw::kRoundJoin : object.join == Page::kBevelJoin ? Ra::Draw::kBevelJoin : 0;
             if (object.dash >= 0) {
                 std::vector<float>& lengths = page.dashes[object.dash];
                 path = Ra::Dasher::CreateDashedPath(path, object.dashPhase, lengths.data(), lengths.size());

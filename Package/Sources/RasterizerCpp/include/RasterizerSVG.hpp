@@ -65,7 +65,7 @@ struct RasterizerSVG {
                         char cap = shape->strokeLineCap;
                         int flags = cap == NSVG_CAP_ROUND ? Ra::Draw::kRoundCap : cap == NSVG_CAP_SQUARE ? Ra::Draw::kSquareCap : 0;
                         char join = shape->strokeLineJoin;
-                        flags |= join == NSVG_JOIN_ROUND ? Ra::Draw::kRoundJoin : 0;
+                        flags |= join == NSVG_JOIN_ROUND ? Ra::Draw::kRoundJoin : join == NSVG_JOIN_BEVEL ? Ra::Draw::kBevelJoin : 0;
                         scene->addPath(path, ctm, paintFromPaint(shape->stroke, shape->opacity), shape->strokeWidth, flags | clipFlags, bounds, clip);
                     }
                 }

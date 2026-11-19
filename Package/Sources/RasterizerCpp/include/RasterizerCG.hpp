@@ -75,8 +75,8 @@ struct RasterizerCG {
                         bool square = draw.flags & Ra::Draw::kSquareCap;
                         bool round = draw.flags & Ra::Draw::kRoundCap;
                         CGContextSetLineCap(ctx, round ? kCGLineCapRound : square ? kCGLineCapSquare : kCGLineCapButt);
-                        bool roundJoin = draw.flags & Ra::Draw::kRoundJoin;
-                        CGContextSetLineJoin(ctx, roundJoin ? kCGLineJoinRound : kCGLineJoinMiter);
+                        bool roundJoin = draw.flags & Ra::Draw::kRoundJoin, bevelJoin = draw.flags & Ra::Draw::kBevelJoin;
+                        CGContextSetLineJoin(ctx, roundJoin ? kCGLineJoinRound : bevelJoin ? kCGLineJoinBevel : kCGLineJoinMiter);
                         
                         if (paint.isGradient() || paint.isImage()) {
                             CGContextSaveGState(ctx);
